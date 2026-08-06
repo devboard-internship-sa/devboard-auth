@@ -7,12 +7,12 @@ from app.models import GlobalRole
 
 class UserRegister(BaseModel):
     email: EmailStr
-    password: str = Field(..., min_lenght=8)
+    password: str = Field(..., min_length=8)
 
 
 class UserLogin(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(..., min_length=8)
 
 
 class UserResponse(BaseModel):
@@ -22,14 +22,3 @@ class UserResponse(BaseModel):
 
     class Config:
         from_attributes = True
-
-
-class TokenResponse(BaseModel):
-    access_token: str
-    refresh_token: str
-    token_type: str = "bearer"
-    user: UserResponse
-
-
-class RefreshRequest(BaseModel):
-    refresh_token: str
