@@ -1,6 +1,7 @@
-from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
+
 from app.config.database import get_db
 from app.routers import auth
 
@@ -18,8 +19,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 
+
 @app.get("/")
 def read_root():
     return {"message": "DevBoard Auth Microservice Running"}
-
-
