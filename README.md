@@ -98,3 +98,10 @@ The API will be accessible at `http://127.0.0.1:8003`.
 
 Interactive API docs (Swagger UI) will be available at `http://127.0.0.1:8003/docs`.
 
+---
+
+## Running script locally for creating a superadmin
+
+```bash
+python -m app.scripts.create_superadmin admin@super.com password
+```

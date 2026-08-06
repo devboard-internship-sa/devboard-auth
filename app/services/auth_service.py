@@ -4,16 +4,14 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions.auth_exceptions import (
-    InvalidCredentialsException,
-    TokenExpiredOrRevokedException,
-    UserAlreadyExistsException,
-    UserDeactivatedException,
-    UserNotFoundOrInactiveException,
+    ForbiddenException,
+    BadRequestException,
+    UnauthorizedException,
 )
 from app.models import GlobalRole, RefreshToken, User
 from app.repositories.token_repository import RefreshTokenRepository
 from app.repositories.user_repository import UserRepository
-from app.schemas.user import UserLogin, UserRegister
+from app.schemas.user import ChangePasswordRequest, UserCreate, UserLogin, UserRegister
 from app.services.security_service import (
     create_access_token,
     create_refresh_token,
@@ -58,7 +56,7 @@ class AuthService:
     async def register_user(self, user_data: UserRegister) -> dict:
         existing_user = await self.user_repo.get_by_email(user_data.email)
         if existing_user:
-            raise UserAlreadyExistsException()
+            raise BadRequestException("User with this email already exists")
 
         new_user = User(
             email=user_data.email,
@@ -71,13 +69,15 @@ class AuthService:
 
     async def login_user(self, credentials: UserLogin) -> dict:
         db_user = await self.user_repo.get_by_email(credentials.email)
-        if not db_user or not verify_password(
-            credentials.password, db_user.password_hash
-        ) or db_user.deleted_at is not None:
-            raise InvalidCredentialsException()
+        if (
+            not db_user
+            or not verify_password(credentials.password, db_user.password_hash)
+            or db_user.deleted_at is not None
+        ):
+            raise UnauthorizedException("Invalid email or password")
 
         if not db_user.is_active:
-            raise UserDeactivatedException()
+            raise ForbiddenException("User account is deactivated")
 
         return await self.issue_tokens_for_user(db_user)
 
@@ -89,11 +89,11 @@ class AuthService:
 
         token_record = await self.token_repo.get_active_token(refresh_token_id, now)
         if not token_record:
-            raise TokenExpiredOrRevokedException()
+            raise UnauthorizedException("Refresh token expired, revoked, or invalid")
 
         user = await self.user_repo.get_by_id(uuid.UUID(user_id_str))
         if not user or not user.is_active or user.deleted_at is not None:
-            raise UserNotFoundOrInactiveException()
+            raise UnauthorizedException("User inactive or not found")
 
         new_access_token = create_access_token(
             data={
@@ -110,7 +110,7 @@ class AuthService:
 
         token_record = await self.token_repo.get_active_token(refresh_token_id, now)
         if not token_record:
-            raise TokenExpiredOrRevokedException()
+            raise UnauthorizedException("Refresh token expired, revoked, or invalid")
 
         token_record.is_revoked = True
         await self.db.commit()
@@ -124,22 +124,71 @@ class AuthService:
 
         active_token = await self.token_repo.get_active_token(refresh_token_id, now)
         if not active_token:
-            raise TokenExpiredOrRevokedException()
+            raise UnauthorizedException("Refresh token expired, revoked, or invalid")
 
         await self.token_repo.revoke_all_for_user(uuid.UUID(user_id_str))
         await self.db.commit()
         return {"message": "Successfully logged out from all devices"}
 
-    async def delete_user(self, user_id: str) -> dict:
+    async def create_user(self, user_data: UserCreate, current_user: User) -> dict:
+        if current_user.global_role != GlobalRole.SUPER_ADMIN:
+            raise ForbiddenException(
+                "You do not have permission to perform this action"
+            )
+
+        existing_user = await self.user_repo.get_by_email(user_data.email)
+        if existing_user:
+            raise BadRequestException("User with this email already exists")
+
+        new_user = User(
+            email=user_data.email,
+            password_hash=hash_text(user_data.password),
+            global_role=user_data.global_role,
+            is_active=True,
+        )
+        await self.user_repo.create(new_user)
+        await self.db.commit()
+        return {
+            "message": "User account created successfully",
+            "user_id": new_user.id,
+        }
+
+    async def delete_user(self, user_id: uuid.UUID, current_user: User) -> dict:
+        if not (
+            user_id == current_user.id
+            or current_user.global_role == GlobalRole.SUPER_ADMIN
+        ):
+            raise ForbiddenException(
+                "You do not have permission to perform this action"
+            )
+
         user = await self.user_repo.get_by_id(user_id)
-        if not user:
-            raise UserNotFoundOrInactiveException()
+        if not user or user.email is None or not user.is_active:
+            raise UnauthorizedException("User inactive or not found")
 
         user.deleted_at = datetime.now(timezone.utc)
         user.email = None
 
         await self.token_repo.revoke_all_for_user(user_id)
         await self.db.commit()
-        return {"message": "User account deleted successfully"}
+        return {
+            "message": "User account deleted successfully",
+            "user_id": user_id,
+        }
 
-    
+    async def change_password(
+        self, payload: ChangePasswordRequest, current_user: User
+    ) -> dict:
+        user = await self.user_repo.get_by_id(current_user.id)
+
+        if not user or not user.is_active or user.deleted_at is not None:
+            raise UnauthorizedException("User inactive or not found")
+
+        if not verify_password(payload.current_password, user.password_hash):
+            raise UnauthorizedException("Incorrect current password")
+
+        user.password_hash = hash_text(payload.new_password)
+        await self.token_repo.revoke_all_for_user(user.id)
+        await self.db.commit()
+
+        return {"message": "Password successfully changed. Please log in again."}

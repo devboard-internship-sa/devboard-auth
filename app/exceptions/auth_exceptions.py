@@ -1,66 +1,41 @@
 from fastapi import HTTPException, status
 
 
-class UserAlreadyExistsException(HTTPException):
-    def __init__(self):
-        super().__init__(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="User with this email already exists",
-        )
+class AuthException(HTTPException):
+    """Base exception for authentication and authorization errors."""
+
+    def __init__(
+        self, status_code: int, detail: str, headers: dict[str, str] | None = None
+    ):
+        super().__init__(status_code=status_code, detail=detail, headers=headers)
 
 
-class InvalidCredentialsException(HTTPException):
-    def __init__(self):
-        super().__init__(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+class BadRequestException(AuthException):
+    def __init__(self, detail: str = "Bad request"):
+        super().__init__(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
 
-class UserDeactivatedException(HTTPException):
-    def __init__(self):
-        super().__init__(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="User account is deactivated",
-        )
-
-
-class InvalidTokenTypeException(HTTPException):
-    def __init__(self):
+class UnauthorizedException(AuthException):
+    def __init__(
+        self,
+        detail: str = "Could not validate credentials",
+        headers: dict[str, str] | None = None,
+    ):
+        auth_headers = headers or {"WWW-Authenticate": "Bearer"}
         super().__init__(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token type",
+            detail=detail,
+            headers=auth_headers,
         )
 
 
-class MissingTokenSubjectException(HTTPException):
-    def __init__(self):
-        super().__init__(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token subject missing",
-        )
+class ForbiddenException(AuthException):
+    def __init__(
+        self, detail: str = "You do not have permission to perform this action"
+    ):
+        super().__init__(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
 
-class InvalidRefreshTokenException(HTTPException):
-    def __init__(self):
-        super().__init__(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired refresh token",
-        )
-
-
-class TokenExpiredOrRevokedException(HTTPException):
-    def __init__(self):
-        super().__init__(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Refresh token expired, revoked, or invalid",
-        )
-
-
-class UserNotFoundOrInactiveException(HTTPException):
-    def __init__(self):
-        super().__init__(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User inactive or not found",
-        )
+class NotFoundException(AuthException):
+    def __init__(self, detail: str = "Resource not found"):
+        super().__init__(status_code=status.HTTP_404_NOT_FOUND, detail=detail)

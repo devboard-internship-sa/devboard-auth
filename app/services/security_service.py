@@ -7,9 +7,7 @@ from pwdlib.hashers.bcrypt import BcryptHasher
 
 from app.config.settings import settings
 from app.exceptions.auth_exceptions import (
-    InvalidRefreshTokenException,
-    InvalidTokenTypeException,
-    MissingTokenSubjectException,
+    UnauthorizedException,
 )
 
 hash_context = PasswordHash((BcryptHasher(),))
@@ -55,11 +53,25 @@ def verify_and_decode_refresh_token(token_str: str) -> tuple[str, str]:
             algorithms=[settings.ALGORITHM],
         )
         if payload.get("type") != "refresh":
-            raise InvalidTokenTypeException()
+            raise UnauthorizedException("Invalid token type")
         user_id_str = payload.get("sub")
         if not user_id_str:
-            raise MissingTokenSubjectException()
+            raise UnauthorizedException("Token subject missing")
         uuid.UUID(user_id_str)
         return user_id_str, payload.get("jti")
     except (JWTError, ValueError):
-        raise InvalidRefreshTokenException()
+        raise UnauthorizedException("Invalid or expired refresh token")
+
+def verify_and_decode_access_token(token_str: str) -> str:
+    try:
+        payload = jwt.decode(
+            token_str,
+            settings.JWT_SECRET_KEY.get_secret_value(),
+            algorithms=[settings.ALGORITHM],
+        )
+        user_id_str: str = payload.get("sub")
+        if not user_id_str:
+            raise UnauthorizedException("Token subject missing")
+        return user_id_str
+    except (JWTError, ValueError):
+        raise UnauthorizedException("Could not validate credentials")

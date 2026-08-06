@@ -4,9 +4,11 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.database import get_db
+from app.models import User
 from app.schemas.token import RefreshRequest, TokenResponse
-from app.schemas.user import UserLogin, UserRegister
+from app.schemas.user import ChangePasswordRequest, UserCreate, UserLogin, UserRegister
 from app.services.auth_service import AuthService
+from app.services.get_current_user_service import get_current_user
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -50,11 +52,35 @@ async def logout_all(body: RefreshRequest, db: AsyncSession = Depends(get_db)):
     return await auth_service.logout_all(body.refresh_token)
 
 
-@router.post("/delete/{user_id}")
-async def delete(user_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
-    """Deletes a user."""
+@router.post("/create")
+async def create_user(
+    user: UserCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Superadmin creates a user."""
     auth_service = AuthService(db)
-    return await auth_service.delete_user(user_id)
+    return await auth_service.create_user(user, current_user)
 
 
+@router.post("/delete/{user_id}")
+async def delete(
+    user_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Deletes a user and revokes all active sessions. Target user deleting their
+    own account and Super Admin deleting any user."""
+    auth_service = AuthService(db)
+    return await auth_service.delete_user(user_id, current_user)
 
+
+@router.post("/password/change", status_code=status.HTTP_200_OK)
+async def change_password(
+    payload: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Changes the logged-in user's password and revokes all active sessions."""
+    auth_service = AuthService(db)
+    return await auth_service.change_password(payload, current_user)
