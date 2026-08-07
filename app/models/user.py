@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.config.database import Base
 
 if TYPE_CHECKING:
-    from .refresh_token import RefreshToken
+    from .tokens import EmailValidationToken, PasswordResetToken, RefreshToken
 
 
 class GlobalRole(str, enum.Enum):
@@ -49,4 +49,10 @@ class User(Base):
     # Relationship to get all refresh tokens for a user
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
         "RefreshToken", back_populates="user", cascade="all, delete-orphan"
+    )
+    email_validation_tokens: Mapped[list["EmailValidationToken"]] = relationship(
+        "EmailValidationToken", back_populates="user", cascade="all, delete-orphan"
+    )
+    password_reset_tokens: Mapped[list["PasswordResetToken"]] = relationship(
+        "PasswordResetToken", back_populates="user", cascade="all, delete-orphan"
     )

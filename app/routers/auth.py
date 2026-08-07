@@ -5,8 +5,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.database import get_db
 from app.models import User
-from app.schemas.token import RefreshRequest, TokenResponse
-from app.schemas.user import ChangePasswordRequest, UserCreate, UserLogin, UserRegister
+from app.schemas.token import RefreshRequest, RefreshTokenResponse, TokenResponse
+from app.schemas.user import (
+    ChangePasswordRequest,
+    MessageResponse,
+    UserCreate,
+    UserLogin,
+    UserRegister,
+)
 from app.services.auth_service import AuthService
 from app.services.get_current_user_service import get_current_user
 
@@ -31,28 +37,28 @@ async def login(user: UserLogin, db: AsyncSession = Depends(get_db)) -> TokenRes
     return await auth_service.login_user(user)
 
 
-@router.post("/refresh")
+@router.post("/refresh", response_model=RefreshTokenResponse)
 async def refresh_tokens(body: RefreshRequest, db: AsyncSession = Depends(get_db)):
     """Validate an active refresh token and issue a new access token."""
     auth_service = AuthService(db)
     return await auth_service.refresh_tokens(body.refresh_token)
 
 
-@router.post("/logout")
+@router.post("/logout", response_model=MessageResponse)
 async def logout(body: RefreshRequest, db: AsyncSession = Depends(get_db)):
     """Revoke the provided refresh token to invalidate the single user session."""
     auth_service = AuthService(db)
     return await auth_service.logout(body.refresh_token)
 
 
-@router.post("/logout/all")
+@router.post("/logout/all", response_model=MessageResponse)
 async def logout_all(body: RefreshRequest, db: AsyncSession = Depends(get_db)):
     """Revoke all active refresh tokens associated with the user account."""
     auth_service = AuthService(db)
     return await auth_service.logout_all(body.refresh_token)
 
 
-@router.post("/create")
+@router.post("/create", response_model=MessageResponse)
 async def create_user(
     user: UserCreate,
     current_user: User = Depends(get_current_user),
@@ -63,7 +69,7 @@ async def create_user(
     return await auth_service.create_user(user, current_user)
 
 
-@router.post("/delete/{user_id}")
+@router.delete("/delete/{user_id}", response_model=MessageResponse)
 async def delete(
     user_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
@@ -75,7 +81,9 @@ async def delete(
     return await auth_service.delete_user(user_id, current_user)
 
 
-@router.post("/password/change", status_code=status.HTTP_200_OK)
+@router.post(
+    "/password/change", status_code=status.HTTP_200_OK, response_model=MessageResponse
+)
 async def change_password(
     payload: ChangePasswordRequest,
     current_user: User = Depends(get_current_user),

@@ -4,19 +4,20 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions.auth_exceptions import (
-    ForbiddenException,
     BadRequestException,
+    ForbiddenException,
+    NotFoundException,
     UnauthorizedException,
 )
 from app.models import GlobalRole, RefreshToken, User
-from app.repositories.token_repository import RefreshTokenRepository
+from app.repositories.token_repositories import RefreshTokenRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.user import ChangePasswordRequest, UserCreate, UserLogin, UserRegister
 from app.services.security_service import (
     create_access_token,
     create_refresh_token,
+    decode_and_verify_token,
     hash_text,
-    verify_and_decode_refresh_token,
     verify_password,
 )
 
@@ -29,11 +30,9 @@ class AuthService:
 
     async def issue_tokens_for_user(self, user: User) -> dict:
         access_token = create_access_token(
-            data={
-                "sub": str(user.id),
-                "email": user.email,
-                "global_role": user.global_role.value,
-            }
+            user_id=str(user.id),
+            email=user.email,
+            role=user.global_role.value,
         )
         refresh_token_str, expires_at, refresh_token_id = create_refresh_token(
             user_id=str(user.id)
@@ -74,7 +73,7 @@ class AuthService:
             or not verify_password(credentials.password, db_user.password_hash)
             or db_user.deleted_at is not None
         ):
-            raise UnauthorizedException("Invalid email or password")
+            raise NotFoundException("Invalid email or password")
 
         if not db_user.is_active:
             raise ForbiddenException("User account is deactivated")
@@ -82,18 +81,18 @@ class AuthService:
         return await self.issue_tokens_for_user(db_user)
 
     async def refresh_tokens(self, refresh_token_str: str) -> dict:
-        user_id_str, refresh_token_id = verify_and_decode_refresh_token(
-            refresh_token_str
-        )
-        now = datetime.now(timezone.utc)
+        payload = decode_and_verify_token(refresh_token_str, expected_type="refresh")
+        user_id_str = payload["sub"]
+        refresh_token_id = payload["jti"]
 
+        now = datetime.now(timezone.utc)
         token_record = await self.token_repo.get_active_token(refresh_token_id, now)
         if not token_record:
             raise UnauthorizedException("Refresh token expired, revoked, or invalid")
 
         user = await self.user_repo.get_by_id(uuid.UUID(user_id_str))
         if not user or not user.is_active or user.deleted_at is not None:
-            raise UnauthorizedException("User inactive or not found")
+            raise NotFoundException("User inactive or not found")
 
         new_access_token = create_access_token(
             data={
@@ -105,21 +104,22 @@ class AuthService:
         return {"access_token": new_access_token, "token_type": "bearer"}
 
     async def logout(self, refresh_token_str: str) -> dict:
-        _, refresh_token_id = verify_and_decode_refresh_token(refresh_token_str)
-        now = datetime.now(timezone.utc)
+        payload = decode_and_verify_token(refresh_token_str, expected_type="refresh")
+        refresh_token_id = payload["jti"]
 
+        now = datetime.now(timezone.utc)
         token_record = await self.token_repo.get_active_token(refresh_token_id, now)
         if not token_record:
             raise UnauthorizedException("Refresh token expired, revoked, or invalid")
 
         token_record.is_revoked = True
         await self.db.commit()
-        return {"message": "Successfully logged out"}
+        return {"message": "Successfully logged out", "user_id": payload["sub"]}
 
     async def logout_all(self, refresh_token_str: str) -> dict:
-        user_id_str, refresh_token_id = verify_and_decode_refresh_token(
-            refresh_token_str
-        )
+        payload = decode_and_verify_token(refresh_token_str, expected_type="refresh")
+        user_id_str = payload["sub"]
+        refresh_token_id = payload["jti"]
         now = datetime.now(timezone.utc)
 
         active_token = await self.token_repo.get_active_token(refresh_token_id, now)
@@ -128,7 +128,10 @@ class AuthService:
 
         await self.token_repo.revoke_all_for_user(uuid.UUID(user_id_str))
         await self.db.commit()
-        return {"message": "Successfully logged out from all devices"}
+        return {
+            "message": "Successfully logged out from all devices",
+            "user_id": user_id_str,
+        }
 
     async def create_user(self, user_data: UserCreate, current_user: User) -> dict:
         if current_user.global_role != GlobalRole.SUPER_ADMIN:
@@ -168,6 +171,7 @@ class AuthService:
 
         user.deleted_at = datetime.now(timezone.utc)
         user.email = None
+        user.is_active = False
 
         await self.token_repo.revoke_all_for_user(user_id)
         await self.db.commit()
@@ -182,7 +186,7 @@ class AuthService:
         user = await self.user_repo.get_by_id(current_user.id)
 
         if not user or not user.is_active or user.deleted_at is not None:
-            raise UnauthorizedException("User inactive or not found")
+            raise NotFoundException("User inactive or not found")
 
         if not verify_password(payload.current_password, user.password_hash):
             raise UnauthorizedException("Incorrect current password")
@@ -191,4 +195,7 @@ class AuthService:
         await self.token_repo.revoke_all_for_user(user.id)
         await self.db.commit()
 
-        return {"message": "Password successfully changed. Please log in again."}
+        return {
+            "message": "Password successfully changed. Please log in again.",
+            "user_id": user.id,
+        }

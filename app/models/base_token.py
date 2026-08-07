@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
 from app.config.database import Base
 
@@ -12,18 +12,21 @@ if TYPE_CHECKING:
     from .user import User
 
 
-class RefreshToken(Base):
-    __tablename__ = "refresh_tokens"
+class BaseToken(Base):
+    __abstract__ = True
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("auth_users.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
+
+    @declared_attr
+    def user_id(cls) -> Mapped[uuid.UUID]:
+        return mapped_column(
+            UUID(as_uuid=True),
+            ForeignKey("auth_users.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
 
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
@@ -34,4 +37,6 @@ class RefreshToken(Base):
     )
 
     # Relationship to access user object directly from token
-    user: Mapped["User"] = relationship("User", back_populates="refresh_tokens")
+    @declared_attr
+    def user(cls) -> Mapped["User"]:
+        return relationship("User", back_populates=cls.__tablename__)
