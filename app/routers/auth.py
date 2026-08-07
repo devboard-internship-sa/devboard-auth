@@ -9,6 +9,9 @@ from app.schemas.token import RefreshRequest, RefreshTokenResponse, TokenRespons
 from app.schemas.user import (
     ChangePasswordRequest,
     MessageResponse,
+    PasswordResetConfirmRequest,
+    PasswordResetRequest,
+    PasswordResetResponse,
     UserCreate,
     UserLogin,
     UserRegister,
@@ -92,3 +95,31 @@ async def change_password(
     """Changes the logged-in user's password and revokes all active sessions."""
     auth_service = AuthService(db)
     return await auth_service.change_password(payload, current_user)
+
+
+@router.post(
+    "/password/reset",
+    status_code=status.HTTP_200_OK,
+    response_model=PasswordResetResponse,
+)
+async def request_password_reset(
+    payload: PasswordResetRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Initiate password reset process by generating a token and emailing the user."""
+    auth_service = AuthService(db)
+    return await auth_service.request_reset_password(payload)
+
+
+@router.post(
+    "/password/reset-confirm",
+    status_code=status.HTTP_200_OK,
+    response_model=PasswordResetResponse,
+)
+async def confirm_password_reset(
+    payload: PasswordResetConfirmRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Verify reset token, update password, and revoke existing user sessions."""
+    auth_service = AuthService(db)
+    return await auth_service.confirm_password_reset(payload)

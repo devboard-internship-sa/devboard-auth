@@ -2,10 +2,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.routers import auth
+from app.config.settings import settings
 
 app = FastAPI(title="DevBoard Auth")
 
-origins = ["*"]
+origins = [settings.DEVBOARD_EMAIL_URL]
 
 app.add_middleware(
     CORSMiddleware,

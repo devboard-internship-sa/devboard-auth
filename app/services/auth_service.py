@@ -1,21 +1,35 @@
 import uuid
 from datetime import datetime, timezone
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config.logging import logger
+from app.config.settings import settings
 from app.exceptions.auth_exceptions import (
     BadRequestException,
     ForbiddenException,
     NotFoundException,
     UnauthorizedException,
 )
-from app.models import GlobalRole, RefreshToken, User
-from app.repositories.token_repositories import RefreshTokenRepository
+from app.models import GlobalRole, PasswordResetToken, RefreshToken, User
+from app.repositories.token_repositories import (
+    PasswordResetTokenRepository,
+    RefreshTokenRepository,
+)
 from app.repositories.user_repository import UserRepository
-from app.schemas.user import ChangePasswordRequest, UserCreate, UserLogin, UserRegister
+from app.schemas.user import (
+    ChangePasswordRequest,
+    PasswordResetConfirmRequest,
+    PasswordResetRequest,
+    UserCreate,
+    UserLogin,
+    UserRegister,
+)
 from app.services.security_service import (
     create_access_token,
     create_refresh_token,
+    create_reset_password_token,
     decode_and_verify_token,
     hash_text,
     verify_password,
@@ -27,6 +41,7 @@ class AuthService:
         self.db = db
         self.user_repo = UserRepository(db)
         self.token_repo = RefreshTokenRepository(db)
+        self.password_reset_repo = PasswordResetTokenRepository(db)
 
     async def issue_tokens_for_user(self, user: User) -> dict:
         access_token = create_access_token(
@@ -199,3 +214,57 @@ class AuthService:
             "message": "Password successfully changed. Please log in again.",
             "user_id": user.id,
         }
+
+    async def request_reset_password(self, body: PasswordResetRequest) -> dict:
+        user = await self.user_repo.get_by_email(body.email)
+
+        if not user or not user.is_active or user.deleted_at is not None:
+            raise NotFoundException("User inactive or not found")
+
+        reset_token, expires_at, reset_token_id = create_reset_password_token(
+            user_id=str(user.id), email=user.email
+        )
+
+        reset_token_record = PasswordResetToken(
+            id=reset_token_id,
+            user_id=user.id,
+            expires_at=expires_at,
+        )
+
+        await self.password_reset_repo.create(reset_token_record)
+        await self.db.commit()
+
+        try:
+            async with httpx.AsyncClient() as client:
+                await client.post(
+                    f"{settings.DEVBOARD_EMAIL_URL}/api/email/password/reset",
+                    json={"email": user.email, "reset_token": reset_token},
+                    timeout=5.0,
+                )
+        except Exception as e:
+            logger.error(f"Failed to dispatch password reset email: {e}")
+
+        return {
+            "message": "If an account exists with that email, a reset link has been sent."
+        }
+
+    async def confirm_password_reset(self, body: PasswordResetConfirmRequest) -> dict:
+        payload = decode_and_verify_token(body.token, expected_type="password_reset")
+
+        now = datetime.now(timezone.utc)
+        token_record = await self.password_reset_repo.get_active_token(
+            payload["jti"], now
+        )
+        if not token_record:
+            raise UnauthorizedException("Invalid or previously used reset token")
+
+        user = await self.user_repo.get_by_id(uuid.UUID(payload["sub"]))
+        if not user or not user.is_active or user.deleted_at is not None:
+            raise NotFoundException("User inactive or not found")
+
+        user.password_hash = hash_text(body.new_password)
+        token_record.is_revoked = True
+        await self.token_repo.revoke_all_for_user(user.id)
+        await self.db.commit()
+
+        return {"message": "Password updated successfully. Please log in."}

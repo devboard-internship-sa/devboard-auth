@@ -69,10 +69,19 @@ def create_refresh_token(user_id: str) -> Tuple[str, datetime, str]:
     )
 
 
+def create_reset_password_token(user_id: str, email: str) -> str:
+    return create_token(
+        subject=user_id,
+        token_type="password_reset",
+        expires_delta=timedelta(minutes=15),
+        additional_claims={"email": email},
+    )
+
+
 def decode_and_verify_token(
     token_str: str, expected_type: str | None = None
 ) -> Dict[str, Any]:
-    """ Decodes and validates any JWT token type. """
+    """Decodes and validates any JWT token type."""
     try:
         payload = jwt.decode(
             token_str,

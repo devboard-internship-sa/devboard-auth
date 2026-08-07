@@ -27,7 +27,7 @@ class BaseTokenRepository(Generic[TokenModelType]):
         result = await self.db.execute(
             select(self.model).where(
                 self.model.id == token_id,
-                not self.model.is_revoked,
+                self.model.is_revoked==False,
                 self.model.expires_at > current_time,
             )
         )
@@ -38,7 +38,7 @@ class BaseTokenRepository(Generic[TokenModelType]):
             update(self.model)
             .where(
                 self.model.user_id == user_id,
-                not self.model.is_revoked,
+                self.model.is_revoked==False,
             )
             .values(is_revoked=True)
         )
