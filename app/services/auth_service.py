@@ -77,6 +77,36 @@ class AuthService:
             "user": user,
         }
 
+    async def issue_email_validation_for_user(self, user: User) -> str:
+        email_validation_token, expires_at, email_validation_token_id = (
+            create_email_validation_token(user_id=str(user.id), email=user.email)
+        )
+
+        email_validation_token_record = EmailValidationToken(
+            id=email_validation_token_id,
+            user_id=user.id,
+            expires_at=expires_at,
+        )
+
+        await self.email_validation_repo.create(email_validation_token_record)
+        await self.db.commit()
+
+        return email_validation_token
+
+    async def send_email_validation_email(self, email: str, token: str):
+        try:
+            async with httpx.AsyncClient() as client:
+                await client.post(
+                    f"{settings.DEVBOARD_EMAIL_URL}/api/email/validate",
+                    json={
+                        "email": email,
+                        "token": token,
+                    },
+                    timeout=5.0,
+                )
+        except Exception as e:
+            logger.error(f"Failed to dispatch email validation email: {e}")
+
     async def register_user(self, user_data: UserRegister) -> dict:
         existing_user = await self.user_repo.get_by_email(user_data.email)
         if existing_user:
@@ -90,33 +120,9 @@ class AuthService:
         )
         await self.user_repo.create(new_user)
 
-        email_validation_token, expires_at, email_validation_token_id = (
-            create_email_validation_token(
-                user_id=str(new_user.id), email=new_user.email
-            )
-        )
+        email_validation_token = await self.issue_email_validation_for_user(new_user)
 
-        email_validation_token_record = EmailValidationToken(
-            id=email_validation_token_id,
-            user_id=new_user.id,
-            expires_at=expires_at,
-        )
-
-        await self.email_validation_repo.create(email_validation_token_record)
-        await self.db.commit()
-
-        try:
-            async with httpx.AsyncClient() as client:
-                await client.post(
-                    f"{settings.DEVBOARD_EMAIL_URL}/api/email/validate",
-                    json={
-                        "email": new_user.email,
-                        "token": email_validation_token,
-                    },
-                    timeout=5.0,
-                )
-        except Exception as e:
-            logger.error(f"Failed to dispatch password reset email: {e}")
+        await self.send_email_validation_email(new_user.email, email_validation_token)
 
         return {
             "message": "If an account exists with that email, a validation link has been sent."
@@ -132,7 +138,7 @@ class AuthService:
             raise NotFoundException("Invalid email or password")
 
         if not db_user.is_active or not db_user.is_validated:
-            raise ForbiddenException("User account is deactivated")
+            raise ForbiddenException("User account is deactivated or invalidated")
 
         return await self.issue_tokens_for_user(db_user)
 
@@ -277,6 +283,8 @@ class AuthService:
         ):
             raise NotFoundException("User inactive or not found")
 
+        await self.password_reset_repo.revoke_all_for_user(user.id)
+
         reset_token, expires_at, reset_token_id = create_reset_password_token(
             user_id=str(user.id), email=user.email
         )
@@ -350,3 +358,22 @@ class AuthService:
         await self.db.commit()
 
         return {"message": "Email validated successfully. Please log in."}
+
+    async def resend_email_validation(self, body: PasswordResetRequest) -> dict:
+        user = await self.user_repo.get_by_email(body.email)
+
+        if not user or not user.is_active or user.deleted_at is not None:
+            raise NotFoundException("User inactive or not found")
+
+        if user.is_validated:
+            raise NotFoundException("User email already validated")
+
+        await self.email_validation_repo.revoke_all_for_user(user.id)
+
+        email_validation_token = await self.issue_email_validation_for_user(user)
+
+        await self.send_email_validation_email(user.email, email_validation_token)
+
+        return {
+            "message": "If an unvalidated account exists with that email, a validation link has been sent."
+        }

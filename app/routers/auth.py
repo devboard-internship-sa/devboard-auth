@@ -5,7 +5,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.database import get_db
 from app.models import User
-from app.schemas.token import EmailValidationRequest, RefreshRequest, RefreshTokenResponse, TokenResponse
+from app.schemas.token import (
+    EmailValidationRequest,
+    RefreshRequest,
+    RefreshTokenResponse,
+    TokenResponse,
+)
 from app.schemas.user import (
     ChangePasswordRequest,
     MessageResponse,
@@ -23,11 +28,11 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
 @router.post(
-    "/register", response_model=PasswordResetResponse, status_code=status.HTTP_201_CREATED
+    "/register",
+    response_model=PasswordResetResponse,
+    status_code=status.HTTP_201_CREATED,
 )
-async def register(
-    user: UserRegister, db: AsyncSession = Depends(get_db)
-):
+async def register(user: UserRegister, db: AsyncSession = Depends(get_db)):
     """Register a new user and sends a validation email."""
     auth_service = AuthService(db)
     return await auth_service.register_user(user)
@@ -137,3 +142,17 @@ async def confirm_email_validation(
     """Verify email validation token and revoke existing user sessions."""
     auth_service = AuthService(db)
     return await auth_service.confirm_email_validation(payload)
+
+
+@router.post(
+    "/email/resend-validation",
+    status_code=status.HTTP_200_OK,
+    response_model=PasswordResetResponse,
+)
+async def resend_email_validation(
+    payload: PasswordResetRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Resends a validation email to an unvalidated user account."""
+    auth_service = AuthService(db)
+    return await auth_service.resend_email_validation(payload)
