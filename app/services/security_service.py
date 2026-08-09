@@ -78,6 +78,15 @@ def create_reset_password_token(user_id: str, email: str) -> str:
     )
 
 
+def create_email_validation_token(user_id: str, email: str) -> str:
+    return create_token(
+        subject=user_id,
+        token_type="email_validation",
+        expires_delta=timedelta(days=1),
+        additional_claims={"email": email},
+    )
+
+
 def decode_and_verify_token(
     token_str: str, expected_type: str | None = None
 ) -> Dict[str, Any]:

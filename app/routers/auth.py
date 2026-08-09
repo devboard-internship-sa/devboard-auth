@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.database import get_db
 from app.models import User
-from app.schemas.token import RefreshRequest, RefreshTokenResponse, TokenResponse
+from app.schemas.token import EmailValidationRequest, RefreshRequest, RefreshTokenResponse, TokenResponse
 from app.schemas.user import (
     ChangePasswordRequest,
     MessageResponse,
@@ -23,12 +23,12 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
 @router.post(
-    "/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED
+    "/register", response_model=PasswordResetResponse, status_code=status.HTTP_201_CREATED
 )
 async def register(
     user: UserRegister, db: AsyncSession = Depends(get_db)
-) -> TokenResponse:
-    """Register a new user and return access and refresh tokens."""
+):
+    """Register a new user and sends a validation email."""
     auth_service = AuthService(db)
     return await auth_service.register_user(user)
 
@@ -123,3 +123,17 @@ async def confirm_password_reset(
     """Verify reset token, update password, and revoke existing user sessions."""
     auth_service = AuthService(db)
     return await auth_service.confirm_password_reset(payload)
+
+
+@router.post(
+    "/email/validate",
+    status_code=status.HTTP_200_OK,
+    response_model=PasswordResetResponse,
+)
+async def confirm_email_validation(
+    payload: EmailValidationRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Verify email validation token and revoke existing user sessions."""
+    auth_service = AuthService(db)
+    return await auth_service.confirm_email_validation(payload)

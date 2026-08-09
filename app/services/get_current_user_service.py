@@ -31,7 +31,12 @@ async def get_current_user(
     user_repo = UserRepository(db)
     user = await user_repo.get_by_id(uuid.UUID(user_id_str))
 
-    if not user or not user.is_active or user.deleted_at is not None:
+    if (
+        not user
+        or not user.is_active
+        or not user.is_validated
+        or user.deleted_at is not None
+    ):
         raise NotFoundException("User inactive or not found")
 
     return user

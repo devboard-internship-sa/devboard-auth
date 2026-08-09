@@ -17,3 +17,6 @@ class RefreshRequest(BaseModel):
 class RefreshTokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+class EmailValidationRequest(BaseModel):
+    token: str
