@@ -37,7 +37,7 @@ class ChangePasswordRequest(BaseModel):
 
 class MessageResponse(BaseModel):
     message: str
-    user_id: str
+    user_id: uuid.UUID | str
 
 
 class PasswordResetRequest(BaseModel):

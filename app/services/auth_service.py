@@ -216,6 +216,7 @@ class AuthService:
             password_hash=hash_text(user_data.password),
             global_role=user_data.global_role,
             is_active=True,
+            is_validated=True,
         )
         await self.user_repo.create(new_user)
         await self.db.commit()
