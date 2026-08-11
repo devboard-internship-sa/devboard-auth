@@ -29,7 +29,7 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 @router.post(
     "/register",
-    response_model=PasswordResetResponse,
+    response_model=MessageResponse,
     status_code=status.HTTP_201_CREATED,
 )
 async def register(user: UserRegister, db: AsyncSession = Depends(get_db)):

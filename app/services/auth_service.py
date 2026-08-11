@@ -125,7 +125,8 @@ class AuthService:
         await self.send_email_validation_email(new_user.email, email_validation_token)
 
         return {
-            "message": "If an account exists with that email, a validation link has been sent."
+            "message": "If an account exists with that email, a validation link has been sent.",
+            "user_id": new_user.id,
         }
 
     async def login_user(self, credentials: UserLogin) -> dict:
