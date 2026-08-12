@@ -95,6 +95,10 @@ class AuthService:
 
     async def send_email_validation_email(self, email: str, token: str):
         try:
+            headers = {
+                "X-Internal-Service-Key": settings.INTERNAL_SERVICE_SECRET.get_secret_value(),
+            }
+
             async with httpx.AsyncClient() as client:
                 await client.post(
                     f"{settings.DEVBOARD_EMAIL_URL}/api/email/validate",
@@ -102,6 +106,7 @@ class AuthService:
                         "email": email,
                         "token": token,
                     },
+                    headers=headers,
                     timeout=5.0,
                 )
         except Exception as e:
@@ -163,11 +168,9 @@ class AuthService:
             raise NotFoundException("User inactive or not found")
 
         new_access_token = create_access_token(
-            data={
-                "sub": str(user.id),
-                "email": user.email,
-                "global_role": user.global_role.value,
-            }
+            user_id=str(user.id),
+            email=user.email,
+            role=user.global_role.value,
         )
         return {"access_token": new_access_token, "token_type": "bearer"}
 
@@ -225,14 +228,23 @@ class AuthService:
             "user_id": new_user.id,
         }
 
-    async def delete_user(self, user_id: uuid.UUID, current_user: User) -> dict:
-        if not (
-            user_id == current_user.id
-            or current_user.global_role == GlobalRole.SUPER_ADMIN
-        ):
-            raise ForbiddenException(
-                "You do not have permission to perform this action"
-            )
+    async def delete_user(
+        self,
+        user_id: uuid.UUID,
+        current_user: User | None = None,
+        is_internal_call: bool = False,
+    ) -> dict:
+        if not is_internal_call:
+            if not current_user:
+                raise UnauthorizedException("Authentication required")
+
+            is_self = user_id == current_user.id
+            is_superadmin = current_user.global_role == GlobalRole.SUPER_ADMIN
+
+            if not (is_self or is_superadmin):
+                raise ForbiddenException(
+                    "You do not have permission to perform this action"
+                )
 
         user = await self.user_repo.get_by_id(user_id)
         if not user or user.email is None or not user.is_active:
@@ -275,6 +287,10 @@ class AuthService:
         }
 
     async def request_reset_password(self, body: PasswordResetRequest) -> dict:
+        generic_response = {
+            "message": "If an account exists with that email, a reset link has been sent."
+        }
+
         user = await self.user_repo.get_by_email(body.email)
 
         if (
@@ -283,7 +299,8 @@ class AuthService:
             or not user.is_validated
             or user.deleted_at is not None
         ):
-            raise NotFoundException("User inactive or not found")
+            logger.warning("User inactive or not found")
+            return generic_response
 
         await self.password_reset_repo.revoke_all_for_user(user.id)
 
@@ -301,18 +318,20 @@ class AuthService:
         await self.db.commit()
 
         try:
+            headers = {
+                "X-Internal-Service-Key": settings.INTERNAL_SERVICE_SECRET.get_secret_value(),
+            }
             async with httpx.AsyncClient() as client:
                 await client.post(
                     f"{settings.DEVBOARD_EMAIL_URL}/api/email/password/reset",
                     json={"email": user.email, "token": reset_token},
+                    headers=headers,
                     timeout=5.0,
                 )
         except Exception as e:
             logger.error(f"Failed to dispatch password reset email: {e}")
 
-        return {
-            "message": "If an account exists with that email, a reset link has been sent."
-        }
+        return generic_response
 
     async def confirm_password_reset(self, body: PasswordResetConfirmRequest) -> dict:
         payload = decode_and_verify_token(body.token, expected_type="password_reset")
@@ -362,13 +381,19 @@ class AuthService:
         return {"message": "Email validated successfully. Please log in."}
 
     async def resend_email_validation(self, body: PasswordResetRequest) -> dict:
+        generic_response = {
+            "message": "If an account exists with that email, a reset link has been sent."
+        }
+
         user = await self.user_repo.get_by_email(body.email)
 
         if not user or not user.is_active or user.deleted_at is not None:
-            raise NotFoundException("User inactive or not found")
+            logger.warning("User inactive or not found")
+            return generic_response
 
         if user.is_validated:
-            raise NotFoundException("User email already validated")
+            logger.warning("User email already validated")
+            return generic_response
 
         await self.email_validation_repo.revoke_all_for_user(user.id)
 
@@ -376,6 +401,4 @@ class AuthService:
 
         await self.send_email_validation_email(user.email, email_validation_token)
 
-        return {
-            "message": "If an unvalidated account exists with that email, a validation link has been sent."
-        }
+        return generic_response

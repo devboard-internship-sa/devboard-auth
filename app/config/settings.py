@@ -3,8 +3,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    INTERNAL_SERVICE_SECRET: SecretStr = Field(..., min_length=32)
+
     DATABASE_URL: str = Field(..., min_length=1)
     DEVBOARD_EMAIL_URL: str = Field(..., min_length=1)
+    DEVBOARD_ISSUE_TRACKER_URL: str = Field(..., min_length=1)
 
     JWT_SECRET_KEY: SecretStr = Field(..., min_length=32)
 
