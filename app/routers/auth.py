@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.database import get_db
+from app.config.internal import verify_internal_service_key
 from app.models import User
 from app.schemas.token import (
     EmailValidationRequest,
@@ -24,7 +25,11 @@ from app.schemas.user import (
 from app.services.auth_service import AuthService
 from app.services.get_current_user_service import get_current_user
 
-router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+router = APIRouter(
+    prefix="/api/auth",
+    tags=["Authentication"],
+    dependencies=[Depends(verify_internal_service_key)],
+)
 
 
 @router.post(
@@ -86,7 +91,11 @@ async def delete(
     """Deletes a user and revokes all active sessions. Target user deleting their
     own account and Super Admin deleting any user."""
     auth_service = AuthService(db)
-    return await auth_service.delete_user(user_id, current_user)
+    return await auth_service.delete_user(
+        user_id=user_id,
+        current_user=current_user,
+        is_internal_call=False,
+    )
 
 
 @router.post(
@@ -156,3 +165,16 @@ async def resend_email_validation(
     """Resends a validation email to an unvalidated user account."""
     auth_service = AuthService(db)
     return await auth_service.resend_email_validation(payload)
+
+
+@router.delete("/internal/rollback/{user_id}", response_model=MessageResponse)
+async def rollback_user_registration(
+    user_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Internal route to clean up orphaned users if local Core DB registration fails."""
+    auth_service = AuthService(db)
+    return await auth_service.delete_user(
+        user_id=user_id,
+        is_internal_call=True,
+    )
