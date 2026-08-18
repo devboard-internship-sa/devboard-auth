@@ -142,7 +142,7 @@ async def confirm_password_reset(
 @router.post(
     "/email/validate",
     status_code=status.HTTP_200_OK,
-    response_model=PasswordResetResponse,
+    response_model=MessageResponse,
 )
 async def confirm_email_validation(
     payload: EmailValidationRequest,

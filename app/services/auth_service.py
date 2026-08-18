@@ -378,7 +378,10 @@ class AuthService:
         await self.token_repo.revoke_all_for_user(user.id)
         await self.db.commit()
 
-        return {"message": "Email validated successfully. Please log in."}
+        return {
+            "message": "Email validated successfully. Please log in.",
+            "user_id": user.id,
+        }
 
     async def resend_email_validation(self, body: PasswordResetRequest) -> dict:
         generic_response = {
