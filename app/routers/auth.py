@@ -52,7 +52,7 @@ async def login(user: UserLogin, db: AsyncSession = Depends(get_db)) -> TokenRes
 
 @router.post("/refresh", response_model=RefreshTokenResponse)
 async def refresh_tokens(body: RefreshRequest, db: AsyncSession = Depends(get_db)):
-    """Validate an active refresh token and issue a new access token."""
+    """Validate an active refresh token, revoke it, and issue new access & refresh tokens."""
     auth_service = AuthService(db)
     return await auth_service.refresh_tokens(body.refresh_token)
 
