@@ -25,7 +25,7 @@ from app.repositories.token_repositories import (
     RefreshTokenRepository,
 )
 from app.repositories.user_repository import UserRepository
-from app.schemas.token import EmailValidationRequest
+from app.schemas.token import EmailValidationRequest, TokenTypeEnum
 from app.schemas.user import (
     ChangePasswordRequest,
     PasswordResetConfirmRequest,
@@ -53,6 +53,26 @@ class AuthService:
         self.password_reset_repo = PasswordResetTokenRepository(db)
         self.email_validation_repo = EmailValidationTokenRepository(db)
 
+    async def _dispatch_email(self, endpoint: str, payload: dict) -> None:
+        """Helper to send email via Email microservice. Raises on failure."""
+        headers = {
+            "X-Internal-Service-Key": settings.INTERNAL_SERVICE_SECRET.get_secret_value(),
+        }
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{settings.DEVBOARD_EMAIL_URL}{endpoint}",
+                    json=payload,
+                    headers=headers,
+                    timeout=5.0,
+                )
+                response.raise_for_status()
+        except Exception as e:
+            logger.error("Failed to dispatch email to %s: %s", endpoint, e)
+            raise BadRequestException(
+                "Failed to send verification/reset email. Please try again."
+            )
+
     async def issue_tokens_for_user(self, user: User) -> dict:
         access_token = create_access_token(
             user_id=str(user.id),
@@ -73,7 +93,7 @@ class AuthService:
         return {
             "access_token": access_token,
             "refresh_token": refresh_token_str,
-            "token_type": "bearer",
+            "token_type": TokenTypeEnum.BEARER,
             "user": user,
         }
 
@@ -94,23 +114,9 @@ class AuthService:
         return email_validation_token
 
     async def send_email_validation_email(self, email: str, token: str):
-        try:
-            headers = {
-                "X-Internal-Service-Key": settings.INTERNAL_SERVICE_SECRET.get_secret_value(),
-            }
-
-            async with httpx.AsyncClient() as client:
-                await client.post(
-                    f"{settings.DEVBOARD_EMAIL_URL}/api/email/validate",
-                    json={
-                        "email": email,
-                        "token": token,
-                    },
-                    headers=headers,
-                    timeout=5.0,
-                )
-        except Exception as e:
-            logger.error(f"Failed to dispatch email validation email: {e}")
+        await self._dispatch_email(
+            "/api/email/validate", {"email": email, "token": token}
+        )
 
     async def register_user(self, user_data: UserRegister) -> dict:
         existing_user = await self.user_repo.get_by_email(user_data.email)
@@ -125,12 +131,20 @@ class AuthService:
         )
         await self.user_repo.create(new_user)
 
-        email_validation_token = await self.issue_email_validation_for_user(new_user)
-
-        await self.send_email_validation_email(new_user.email, email_validation_token)
+        try:
+            email_validation_token = await self.issue_email_validation_for_user(
+                new_user
+            )
+            await self.send_email_validation_email(
+                new_user.email, email_validation_token
+            )
+            await self.db.commit()
+        except Exception:
+            await self.db.rollback()
+            raise
 
         return {
-            "message": "If an account exists with that email, a validation link has been sent.",
+            "message": "User registered successfully. A validation link has been sent to your email.",
             "user_id": new_user.id,
         }
 
@@ -141,7 +155,7 @@ class AuthService:
             or not verify_password(credentials.password, db_user.password_hash)
             or db_user.deleted_at is not None
         ):
-            raise NotFoundException("Invalid email or password")
+            raise UnauthorizedException("Invalid email or password")
 
         if not db_user.is_active or not db_user.is_validated:
             raise ForbiddenException("User account is deactivated or invalidated")
@@ -149,11 +163,17 @@ class AuthService:
         return await self.issue_tokens_for_user(db_user)
 
     async def refresh_tokens(self, refresh_token_str: str) -> dict:
-        payload = decode_and_verify_token(refresh_token_str, expected_type="refresh")
+        """
+        Marks the used token record as revoked. Generates a new refresh token and a new
+        access token.
+        """
+        payload = decode_and_verify_token(
+            refresh_token_str, expected_type=TokenTypeEnum.REFRESH
+        )
         user_id_str = payload["sub"]
         refresh_token_id = payload["jti"]
-
         now = datetime.now(timezone.utc)
+
         token_record = await self.token_repo.get_active_token(refresh_token_id, now)
         if not token_record:
             raise UnauthorizedException("Refresh token expired, revoked, or invalid")
@@ -167,15 +187,37 @@ class AuthService:
         ):
             raise NotFoundException("User inactive or not found")
 
+        # Revoke the old refresh token and issue a new access token
+        token_record.is_revoked = True
+
         new_access_token = create_access_token(
             user_id=str(user.id),
             email=user.email,
             role=user.global_role.value,
         )
-        return {"access_token": new_access_token, "token_type": "bearer"}
+
+        # Rotate: Issue and persist a new refresh token
+        new_refresh_token_str, expires_at, new_refresh_token_id = create_refresh_token(
+            user_id=str(user.id)
+        )
+        new_refresh_token_record = RefreshToken(
+            id=new_refresh_token_id,
+            user_id=user.id,
+            expires_at=expires_at,
+        )
+        await self.token_repo.create(new_refresh_token_record)
+        await self.db.commit()
+
+        return {
+            "access_token": new_access_token,
+            "refresh_token": new_refresh_token_str,
+            "token_type": TokenTypeEnum.BEARER,
+        }
 
     async def logout(self, refresh_token_str: str) -> dict:
-        payload = decode_and_verify_token(refresh_token_str, expected_type="refresh")
+        payload = decode_and_verify_token(
+            refresh_token_str, expected_type=TokenTypeEnum.REFRESH
+        )
         refresh_token_id = payload["jti"]
 
         now = datetime.now(timezone.utc)
@@ -188,7 +230,9 @@ class AuthService:
         return {"message": "Successfully logged out", "user_id": payload["sub"]}
 
     async def logout_all(self, refresh_token_str: str) -> dict:
-        payload = decode_and_verify_token(refresh_token_str, expected_type="refresh")
+        payload = decode_and_verify_token(
+            refresh_token_str, expected_type=TokenTypeEnum.REFRESH
+        )
         user_id_str = payload["sub"]
         refresh_token_id = payload["jti"]
         now = datetime.now(timezone.utc)
@@ -248,7 +292,7 @@ class AuthService:
 
         user = await self.user_repo.get_by_id(user_id)
         if not user or user.email is None or not user.is_active:
-            raise UnauthorizedException("User inactive or not found")
+            raise NotFoundException("User inactive or not found")
 
         user.deleted_at = datetime.now(timezone.utc)
         user.email = None
@@ -318,23 +362,22 @@ class AuthService:
         await self.db.commit()
 
         try:
-            headers = {
-                "X-Internal-Service-Key": settings.INTERNAL_SERVICE_SECRET.get_secret_value(),
-            }
-            async with httpx.AsyncClient() as client:
-                await client.post(
-                    f"{settings.DEVBOARD_EMAIL_URL}/api/email/password/reset",
-                    json={"email": user.email, "token": reset_token},
-                    headers=headers,
-                    timeout=5.0,
-                )
-        except Exception as e:
-            logger.error(f"Failed to dispatch password reset email: {e}")
+            await self._dispatch_email(
+                "/api/email/password/reset",
+                {"email": user.email, "token": reset_token},
+            )
+        except Exception:
+            # Revoke token on failed dispatch to prevent unusable orphan tokens
+            await self.password_reset_repo.revoke_all_for_user(user.id)
+            await self.db.commit()
+            raise
 
         return generic_response
 
     async def confirm_password_reset(self, body: PasswordResetConfirmRequest) -> dict:
-        payload = decode_and_verify_token(body.token, expected_type="password_reset")
+        payload = decode_and_verify_token(
+            body.token, expected_type=TokenTypeEnum.PASSWORD_RESET
+        )
 
         now = datetime.now(timezone.utc)
         token_record = await self.password_reset_repo.get_active_token(
@@ -360,14 +403,16 @@ class AuthService:
         return {"message": "Password updated successfully. Please log in."}
 
     async def confirm_email_validation(self, body: EmailValidationRequest) -> dict:
-        payload = decode_and_verify_token(body.token, expected_type="email_validation")
+        payload = decode_and_verify_token(
+            body.token, expected_type=TokenTypeEnum.EMAIL_VALIDATION
+        )
 
         now = datetime.now(timezone.utc)
         token_record = await self.email_validation_repo.get_active_token(
             payload["jti"], now
         )
         if not token_record:
-            raise UnauthorizedException("Invalid or previously used reset token")
+            raise UnauthorizedException("Invalid or previously used validation token.")
 
         user = await self.user_repo.get_by_id(uuid.UUID(payload["sub"]))
         if not user or not user.is_active or user.deleted_at is not None:
@@ -385,7 +430,7 @@ class AuthService:
 
     async def resend_email_validation(self, body: PasswordResetRequest) -> dict:
         generic_response = {
-            "message": "If an account exists with that email, a reset link has been sent."
+            "message": "If an account exists with that email, a validation link has been sent."
         }
 
         user = await self.user_repo.get_by_email(body.email)

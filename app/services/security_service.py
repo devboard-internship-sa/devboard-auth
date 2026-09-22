@@ -8,6 +8,7 @@ from pwdlib.hashers.bcrypt import BcryptHasher
 
 from app.config.settings import settings
 from app.exceptions.auth_exceptions import UnauthorizedException
+from app.schemas.token import TokenTypeEnum
 
 hash_context = PasswordHash((BcryptHasher(),))
 
@@ -54,7 +55,7 @@ def create_token(
 def create_access_token(user_id: str, email: str, role: str) -> str:
     token_str, _, _ = create_token(
         subject=user_id,
-        token_type="access",
+        token_type=TokenTypeEnum.ACCESS,
         expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
         additional_claims={"email": email, "global_role": role},
     )
@@ -64,7 +65,7 @@ def create_access_token(user_id: str, email: str, role: str) -> str:
 def create_refresh_token(user_id: str) -> Tuple[str, datetime, str]:
     return create_token(
         subject=user_id,
-        token_type="refresh",
+        token_type=TokenTypeEnum.REFRESH,
         expires_delta=timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
     )
 
@@ -72,7 +73,7 @@ def create_refresh_token(user_id: str) -> Tuple[str, datetime, str]:
 def create_reset_password_token(user_id: str, email: str) -> str:
     return create_token(
         subject=user_id,
-        token_type="password_reset",
+        token_type=TokenTypeEnum.PASSWORD_RESET,
         expires_delta=timedelta(minutes=15),
         additional_claims={"email": email},
     )
@@ -81,7 +82,7 @@ def create_reset_password_token(user_id: str, email: str) -> str:
 def create_email_validation_token(user_id: str, email: str) -> str:
     return create_token(
         subject=user_id,
-        token_type="email_validation",
+        token_type=TokenTypeEnum.EMAIL_VALIDATION,
         expires_delta=timedelta(days=1),
         additional_claims={"email": email},
     )

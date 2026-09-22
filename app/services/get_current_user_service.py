@@ -10,6 +10,7 @@ from app.exceptions.auth_exceptions import (
 )
 from app.models import User
 from app.repositories.user_repository import UserRepository
+from app.schemas.token import TokenTypeEnum
 from app.services.security_service import decode_and_verify_token
 
 security_scheme = HTTPBearer()
@@ -25,7 +26,7 @@ async def get_current_user(
     """
     token = credentials.credentials
 
-    payload = decode_and_verify_token(token, expected_type="access")
+    payload = decode_and_verify_token(token, expected_type=TokenTypeEnum.ACCESS)
     user_id_str = payload["sub"]
 
     user_repo = UserRepository(db)
